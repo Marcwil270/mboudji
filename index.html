@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mboudji – Jeu de dames en ligne</title>
+<style>
+:root{color-scheme:dark;--bg:#0b0b0b;--red:#d7191c;--dk:#7a1214;--lt:#ece6df;--tx:#f5f5f5;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+body{margin:0;background:var(--bg);color:var(--tx);font-family:system-ui,sans-serif;text-align:center}
+h1{color:var(--red);letter-spacing:3px;margin:14px 0 0;font-size:28px}
+.sub{color:#aaa;font-size:13px;margin-bottom:10px}
+#st{margin:8px;min-height:24px;font-weight:600}
+#b{display:grid;grid-template-columns:repeat(10,1fr);width:min(96vw,560px);aspect-ratio:1;margin:0 auto;border:3px solid var(--red);border-radius:6px;overflow:hidden}
+.s{display:flex;align-items:center;justify-content:center;position:relative}
+.l{background:var(--lt)}.d{background:var(--dk);cursor:pointer}
+.d.sel{outline:3px solid #fff;outline-offset:-3px}
+.d.dst::after{content:"";position:absolute;width:30%;height:30%;border-radius:50%;background:rgba(255,255,255,.75)}
+.p{width:80%;height:80%;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:clamp(10px,3.6vw,22px);box-shadow:0 2px 4px #000a}
+.p.w{background:radial-gradient(#fff,#c9c9c9);color:var(--red)}
+.p.b{background:radial-gradient(#4a4a4a,#000);border:2px solid var(--red);color:var(--red)}
+button{background:var(--red);color:#fff;border:0;border-radius:8px;padding:12px 20px;font-size:16px;font-weight:600;cursor:pointer;margin:6px}
+input{padding:12px;border-radius:8px;border:2px solid var(--red);background:#151515;color:#fff;font-size:16px;text-transform:uppercase;width:110px;text-align:center}
+#lobby{max-width:360px;margin:20px auto}
+.hide{display:none}
+#msg{color:#ff8a8a;min-height:20px}
+</style>
+</head>
+<body>
+<h1>MBOUDJI</h1>
+<div class="sub">Jeu de dames en ligne</div>
+
+<div id="lobby">
+  <div><button id="bq">Rechercher un adversaire</button></div>
+  <div><button id="bc">Créer une partie privée</button></div>
+  <div><input id="code" maxlength="4" placeholder="CODE"><button id="bj">Rejoindre</button></div>
+  <div id="msg"></div>
+</div>
+
+<div id="game" class="hide">
+  <div id="st"></div>
+  <div id="b"></div>
+  <button id="again">Retour à l'accueil</button>
+</div>
+
+<script src="engine.js"></script>
+<script>
+const E=Engine,N=E.N;
+let ws,me,B,turn,over,sel,moves=[];
+const $=id=>document.getElementById(id);
+
+function connect(first){
+  ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host);
+  ws.onopen=()=>{$('msg').textContent='';first&&ws.send(JSON.stringify(first))};
+  ws.onmessage=ev=>{
+    const m=JSON.parse(ev.data);
+    if(m.t==='wait')$('msg').textContent=m.code?('Partage ce code avec ton adversaire : '+m.code):'Recherche d\'un adversaire…';
+    else if(m.t==='err')$('msg').textContent=m.msg;
+    else if(m.t==='start'){me=m.color;over=null;$('lobby').classList.add('hide');$('game').classList.remove('hide');setState(m)}
+    else if(m.t==='state')setState(m);
+  };
+  ws.onclose=()=>{if(!over&&!$('game').classList.contains('hide')){over='Connexion perdue.';draw()}};
+}
+function send(o){
+  if(ws&&ws.readyState===1)ws.send(JSON.stringify(o));
+  else connect(o);
+}
+function setState(m){B=m.board;turn=m.turn;over=m.over||null;sel=null;moves=turn===me&&!over?E.gen(B,turn):[];draw()}
+function draw(){
+  const dst=sel?moves.filter(m=>m.from[0]===sel[0]&&m.from[1]===sel[1]).map(m=>E.last(m)[0]*10+E.last(m)[1]):[];
+  let h='';
+  for(let i=0;i<N;i++)for(let j=0;j<N;j++){
+    const r=me==='b'?N-1-i:i,c=me==='b'?N-1-j:j;
+    const p=B[r][c],dark=(r+c)%2===1;
+    let cl='s '+(dark?'d':'l');
+    if(sel&&sel[0]===r&&sel[1]===c)cl+=' sel';
+    if(dst.includes(r*10+c))cl+=' dst';
+    h+=`<div class="${cl}" data-r="${r}" data-c="${c}">`+(p?`<div class="p ${p.toLowerCase()}">${E.isK(p)?'♛':''}</div>`:'')+'</div>';
+  }
+  $('b').innerHTML=h;
+  $('st').textContent=over||(turn===me?'À toi de jouer ('+(me==='w'?'Blancs':'Noirs')+')'+(moves[0]&&moves[0].caps.length?' · prise obligatoire':''):'Tour de l\'adversaire…');
+}
+$('b').addEventListener('click',e=>{
+  const s=e.target.closest('.s');
+  if(!s||over||turn!==me)return;
+  const r=+s.dataset.r,c=+s.dataset.c;
+  if(moves.some(m=>m.from[0]===r&&m.from[1]===c)){sel=[r,c];draw();return}
+  if(sel&&moves.some(m=>m.from[0]===sel[0]&&m.from[1]===sel[1]&&E.last(m)[0]===r&&E.last(m)[1]===c)){
+    send({t:'move',from:sel,to:[r,c]});sel=null;moves=[];
+  }
+});
+$('bq').onclick=()=>send({t:'queue'});
+$('bc').onclick=()=>send({t:'create'});
+$('bj').onclick=()=>{const v=$('code').value.trim();if(v.length===4)send({t:'join',code:v});else $('msg').textContent='Entre un code à 4 caractères.'};
+$('again').onclick=()=>{if(ws)ws.close();location.reload()};
+</script>
+</body>
+</html>
